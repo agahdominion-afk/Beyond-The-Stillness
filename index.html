@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>AR Artwork Overlay</title>
+
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+
+  <style>
+    /* No background here: MindAR places the camera <video> behind the page (negative z-index),
+       so any opaque body/html background would paint over it and make the feed look black. */
+    html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+    a-scene, a-scene canvas { background: transparent !important; }
+    #hint {
+      position: fixed; left: 0; right: 0; bottom: 24px; z-index: 10;
+      text-align: center; color: #fff; font: 500 14px/1.4 system-ui, sans-serif;
+      text-shadow: 0 1px 4px rgba(0,0,0,.7); pointer-events: none;
+      transition: opacity .3s;
+    }
+    #hint.hidden { opacity: 0; }
+  </style>
+
+  <script>
+    // Plays a PNG frame sequence (the GIF pre-split into transparent frames) on a plane.
+    // Plane width = `width` (1 = target width); height follows the frame aspect ratio.
+    AFRAME.registerComponent('frame-player', {
+      schema: {
+        frames: { type: 'array' },     // list of image paths
+        delays: { type: 'array' },     // ms per frame
+        width: { default: 1 }
+      },
+
+      init() {
+        this.textures = [];
+        this.index = 0;
+        this.elapsed = 0;
+        this.ready = false;
+        this.el.object3D.visible = false;       // never show a blank plane while loading
+        this.el.addEventListener('loaded', () => this.load());
+      },
+
+      load() {
+        const loader = new THREE.TextureLoader();
+        const jobs = this.data.frames.map(src => new Promise((res, rej) =>
+          loader.load(src, t => {
+            if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
+            t.minFilter = THREE.LinearFilter;
+            t.generateMipmaps = false;
+            res(t);
+          }, undefined, () => rej(new Error('Could not load ' + src)))
+        ));
+        Promise.all(jobs).then(textures => {
+          this.textures = textures;
+          const img = textures[0].image;
+          this.el.setAttribute('width', this.data.width);
+          this.el.setAttribute('height', this.data.width * img.height / img.width);
+          this.setFrame(0);
+          this.el.object3D.visible = true;
+          this.ready = true;
+        }).catch(e => {
+          console.error(e);
+          const h = document.getElementById('hint');
+          if (h) h.textContent = e.message;
+        });
+      },
+
+      setFrame(i) {
+        const mat = this.el.getObject3D('mesh').material;
+        mat.map = this.textures[i];
+        mat.transparent = true;
+        mat.needsUpdate = true;
+      },
+
+      tick(time, delta) {
+        if (!this.ready || this.textures.length < 2) return;
+        this.elapsed += delta;
+        const d = Number(this.data.delays[this.index]) || 100;
+        if (this.elapsed < d) return;
+        this.elapsed = 0;
+        this.index = (this.index + 1) % this.textures.length;
+        this.setFrame(this.index);
+      }
+    });
+
+    document.addEventListener('DOMContentLoaded', () => {
+      const hint = document.getElementById('hint');
+      const target = document.getElementById('target');
+      target.addEventListener('targetFound', () => hint.classList.add('hidden'));
+      target.addEventListener('targetLost', () => hint.classList.remove('hidden'));
+    });
+  </script>
+</head>
+
+<body>
+  <div id="hint">Point your camera at the artwork</div>
+
+  <a-scene
+    mindar-image="imageTargetSrc: ./targets.mind; filterMinCF: 0.0001; filterBeta: 0.001; missTolerance: 5; warmupTolerance: 5; uiScanning: yes; uiLoading: yes;"
+    color-space="sRGB"
+    renderer="alpha: true; colorManagement: true"
+    vr-mode-ui="enabled: false"
+    device-orientation-permission-ui="enabled: false">
+
+    <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+    <a-entity id="target" mindar-image-target="targetIndex: 0">
+      <!-- Lies flat on the artwork; sits 1mm above it to avoid z-fighting -->
+      <a-plane
+        frame-player="frames: ./frames/f0.png, ./frames/f1.png, ./frames/f2.png, ./frames/f3.png, ./frames/f4.png, ./frames/f5.png; delays: 500, 500, 500, 500, 500, 500; width: 1"
+        position="0 0 0.001"
+        rotation="0 0 0"
+        material="transparent: true; alphaTest: 0.01; shader: flat; side: double"></a-plane>
+    </a-entity>
+  </a-scene>
+</body>
+</html>
